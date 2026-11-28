@@ -24,3 +24,6 @@ jobs:
 
       - name: Module catalog / picker regression test
         run: node test/catalog.test.mjs
+
+      - name: assert-boot syslinux regression test
+        run: node test/assert-boot.test.mjs
