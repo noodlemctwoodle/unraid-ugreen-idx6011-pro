@@ -53,25 +53,34 @@ CFG=/boot/syslinux/syslinux.cfg
 if [ -f "$CFG" ]; then
   if [ -f /boot/bzroot-wakefix ]; then WANT='initrd=/bzroot,/bzroot-wakefix'
   else                                 WANT='initrd=/bzroot'; fi
-  if ! grep -q "^  append $WANT\$" "$CFG"; then
-    awk -v want="$WANT" '
-      /^label / { u = ($0 == "label Unraid OS") }
-      /^  menu default[ \t]*$/ { next }               # strip existing defaults
-      {
-        if (u && $0 ~ /^  append /) {
-          print "  menu default"
-          print "  append " want
-          u = 0; next
-        }
-        print
+  # tolerate CRLF and keep every other kernel parameter on the append line
+  NEW=$(mktemp /tmp/assert-boot-syslinux.XXXXXX 2>/dev/null); CHANGED=0
+  awk -v want="$WANT" '
+    { cr = ($0 ~ /\r$/) ? "\r" : ""; line = $0; sub(/\r$/, "", line) }
+    line ~ /^label / { u = (line == "label Unraid OS"); md = 0 }
+    line ~ /^  menu default[ \t]*$/ { if (!u) next; md = 1 }
+    u && line ~ /^  append / {
+      out = "  append"; seen = 0; n = split(line, f, " ")
+      for (i = 2; i <= n; i++) {
+        if (f[i] ~ /^initrd=/) { if (!seen) out = out " " want; seen = 1 }
+        else out = out " " f[i]
       }
-    ' "$CFG" > "$CFG.new" && mv "$CFG.new" "$CFG"
+      if (!seen) out = out " " want
+      if (!md) print "  menu default" cr
+      print out cr
+      u = 0; next
+    }
+    { print }
+  ' "$CFG" > "$NEW" && grep -q '^label ' "$NEW" && ! cmp -s "$CFG" "$NEW" && CHANGED=1
+  if [ "$CHANGED" = 1 ]; then
+    cp "$NEW" "$CFG.new" && mv "$CFG.new" "$CFG"
     # mirror into the UEFI copy if it is a full config (not an include stub)
     ECFG=/boot/EFI/boot/syslinux.cfg
     if [ -f "$ECFG" ] && ! grep -q '^include ' "$ECFG"; then cp "$CFG" "$ECFG"; fi
     logger -t ugreen-panel "syslinux default set to: $WANT"
     sync
   fi
+  rm -f "$NEW"
 fi
 
 # --- 2. register a named EFI entry for the boot device and put it first -----
